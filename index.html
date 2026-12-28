@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="icon.png">
+<title>Today's Outfit</title>
+<meta name="claude:search" content="A random outfit picker. Save your outfits, tag them by occasion, and get one chosen for the day, skipping recent ones. A simple wardrobe randomizer for deciding what to wear.">
+<style>
+:root{--bg:#f6f4f1;--card:#fff;--ink:#22201e;--mut:#706a64;--line:#e2ddd7;--acc:#7a3e5c;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#191718;--card:#242122;--ink:#f1edea;--mut:#a9a19c;--line:#3a3536;--acc:#d892b2;--on:#241019}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:24px 16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:16px}
+h1,h2{margin:0 0 12px;font-size:1rem}
+#pick{font-size:1.7rem;font-weight:700;margin:4px 0 16px;overflow-wrap:anywhere}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px 12px}
+button{cursor:pointer}.main{background:var(--acc);color:var(--on);border:0;font-weight:600;width:100%}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}input{flex:1 1 100%;min-width:0}select{flex:1}
+ul{list-style:none;padding:0;margin:0}li{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);padding:8px 0}
+li span{flex:1;overflow-wrap:anywhere}small,.mut{color:var(--mut)}
+</style></head><body><main>
+<section><h1>Today's outfit</h1><div id="pick" aria-live="polite">…</div>
+<div class="row"><select id="want" aria-label="Occasion for today"><option value="">Any occasion</option></select></div>
+<button class="main" id="go" disabled>Pick my outfit</button></section>
+<section><h2>Add an outfit</h2><form id="add" class="row">
+<input id="name" maxlength="120" placeholder="e.g. black jeans, white shirt, sneakers" aria-label="Outfit" required>
+<select id="tag" aria-label="Occasion"></select>
+<button id="save" disabled>Add</button></form>
+<p class="mut" id="msg" role="status">Loading your outfits…</p><ul id="list"></ul></section>
+<section><h2>Occasions</h2><form id="addocc" class="row">
+<input id="occ" maxlength="30" placeholder="e.g. Gym, Wedding, Family visit" aria-label="New occasion" required>
+<button id="saveocc" disabled>Add occasion</button></form>
+<p class="mut" id="occmsg" role="status"></p><ul id="occs"></ul></section>
+</main><script>
+// Stores everything on this device
+const subs=[];
+const read=k=>JSON.parse(localStorage.getItem(k)||'null');
+const emit=()=>subs.forEach(f=>f());
+const watch=f=>(cb)=>{const run=()=>cb(f());subs.push(run);run()};
+const doc=k=>({set:async v=>{localStorage.setItem(k,JSON.stringify(v));emit()},delete:async()=>{localStorage.removeItem(k);emit()},
+  onSnapshot:watch(()=>({exists:read(k)!==null,data:()=>read(k)}))});
+const db={doc,collection:p=>({doc:i=>doc(p+'/'+i),onSnapshot:watch(()=>({docs:Object.keys(localStorage).filter(k=>k.startsWith(p+'/')).map(k=>({id:k.slice(p.length+1),data:()=>read(k)}))}))})};
+window.claude={use:async n=>n==='db'?db:{id:async()=>'me'}};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+<script>
+const $=i=>document.getElementById(i);
+const day=()=>new Date().toLocaleDateString('en-CA');
+let tags=['Uni','Casual','Going out'],tagdoc,items=[],hist={},col,state,ready=0;
+const say=t=>$('msg').textContent=t;
+const fail=()=>say("That didn't save. Check your connection and try again.");
+function renderTags(){
+  for(const [el,any] of [[$('want'),1],[$('tag'),0]]){
+    const was=el.value;
+    el.replaceChildren(...(any?[new Option('Any occasion','')]:[]),...tags.map(t=>new Option(t,t)));
+    if(tags.includes(was))el.value=was;
+  }
+  $('occs').replaceChildren(...tags.map(t=>{
+    const li=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');
+    s.textContent=t;b.textContent='Remove';
+    b.onclick=()=>{
+      if(ready<2)return;
+      if(items.some(o=>o.tag===t))return $('occmsg').textContent='Remove the outfits tagged '+t+' first.';
+      if(tags.length<2)return $('occmsg').textContent='Keep at least one occasion.';
+      saveTags(tags.filter(x=>x!==t));
+    };
+    li.append(s,b);return li}));
+}
+async function saveTags(list){
+  $('occmsg').textContent='';
+  try{await tagdoc.set({list});return true}catch(e){$('occmsg').textContent="That didn't save. Try again."}
+}
+$('addocc').onsubmit=async e=>{e.preventDefault();const t=$('occ').value.trim();if(!t||$('saveocc').disabled)return;
+  if(tags.some(x=>x.toLowerCase()===t.toLowerCase()))return $('occmsg').textContent='You already have that one.';
+  if(await saveTags([...tags,t]))$('occ').value='';
+};
+function render(){
+  const cur=items.find(o=>o.id===hist[day()]);
+  $('pick').textContent=cur?cur.name:(items.length?'Not picked yet':'Add some outfits below');
+  $('go').textContent=cur?'Pick a different one':'Pick my outfit';
+  $('go').disabled=ready<2||!items.length;
+  say(items.length?items.length+' saved':'No outfits yet.');
+  $('list').replaceChildren(...items.map(o=>{
+    const li=document.createElement('li'),s=document.createElement('span'),t=document.createElement('small'),b=document.createElement('button');
+    s.textContent=o.name+' ';t.textContent=o.tag;s.append(t);b.textContent='Remove';
+    b.onclick=()=>{if(b.dataset.sure)col.doc(o.id).delete().catch(fail);else{b.dataset.sure=1;b.textContent='Sure?'}};
+    li.append(s,b);return li}));
+}
+$('go').onclick=async()=>{
+  const pool=items.filter(o=>!$('want').value||o.tag===$('want').value);
+  if(!pool.length)return say('No outfits tagged '+$('want').value+' yet.');
+  const today=day(),cur=hist[today];
+  const past=Object.keys(hist).filter(d=>d<today).sort().reverse().map(d=>hist[d]);
+  let n=Math.min(3,pool.length-1),c;
+  do{const skip=past.slice(0,n);c=pool.filter(o=>o.id!==cur&&!skip.includes(o.id));n--}while(!c.length&&n>=0);
+  if(!c.length)return say("That's your only outfit for this occasion.");
+  const next={...hist,[today]:c[Math.random()*c.length|0].id};
+  const keep=Object.fromEntries(Object.entries(next).sort().slice(-14));
+  $('go').disabled=true;
+  try{await state.set({days:keep});hist=keep;render()}catch(e){render();fail()}
+};
+$('add').onsubmit=async e=>{e.preventDefault();const name=$('name').value.trim();if(!name||!col)return;
+  $('name').value='';
+  try{await col.doc(Date.now().toString(36)+Math.random().toString(36).slice(2,6)).set({name,tag:$('tag').value})}catch(x){$('name').value=name;fail()}};
+(async()=>{
+  const db=await window.claude?.use('db'),user=await window.claude?.use('user'),id=user&&await user.id();
+  if(!db||!id){$('pick').textContent='Sign in to use';return say('Open this page signed in to Claude to save outfits.')}
+  const base='data/users/'+id;col=db.collection(base+'/lists/outfits');state=db.doc(base+'/today');tagdoc=db.doc(base+'/occasions');
+  $('save').disabled=false;
+  renderTags();
+  const err=()=>say("Couldn't load your outfits. Try reopening the page.");
+  let a=0,b=0;
+  tagdoc.onSnapshot(s=>{if(s.exists)tags=[...s.data().list];if(s.exists||!s.metadata?.fromCache)$('saveocc').disabled=false;renderTags()},err);
+  col.onSnapshot(s=>{items=s.docs.map(d=>({id:d.id,...d.data()})).sort((x,y)=>x.id<y.id?-1:1);a=1;ready=a+b;render()},err);
+  state.onSnapshot(s=>{hist=s.exists?{...s.data().days}:{};b=1;ready=a+b;render()},err);
+})();
+</script></body></html>
